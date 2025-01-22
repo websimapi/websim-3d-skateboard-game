@@ -8,7 +8,6 @@ class SkateGame {
     this.initPhysics();
     this.createScene();
     this.createSkateboard();
-    this.createRamps();
     this.animate();
   }
 
@@ -84,7 +83,6 @@ class SkateGame {
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
 
-    // Update ground physics with material
     const groundShape = new CANNON.Plane();
     const groundBody = new CANNON.Body({
       mass: 0,
@@ -95,91 +93,55 @@ class SkateGame {
     this.world.addBody(groundBody);
   }
 
-  createRamps() {
-    const createRamp = (position, rotation) => {
-      // Visual representation
-      const rampGeometry = new THREE.BoxGeometry(5, 0.1, 2);
-      const rampMaterial = new THREE.MeshStandardMaterial({ color: 0x808080 });
-      const ramp = new THREE.Mesh(rampGeometry, rampMaterial);
-      ramp.position.copy(position);
-      ramp.rotation.set(...rotation);
-      ramp.castShadow = true;
-      ramp.receiveShadow = true;
-      this.scene.add(ramp);
-
-      // Physics body with material
-      const rampShape = new CANNON.Box(new CANNON.Vec3(2.5, 0.05, 1));
-      const rampBody = new CANNON.Body({
-        mass: 0,
-        shape: rampShape,
-        material: this.groundMaterial
-      });
-      rampBody.position.copy(position);
-      const quaternion = new CANNON.Quaternion();
-      quaternion.setFromEuler(...rotation);
-      rampBody.quaternion.copy(quaternion);
-      this.world.addBody(rampBody);
-    };
-
-    // Create multiple ramps
-    createRamp(new THREE.Vector3(5, 1, 0), [0.3, 0, 0]);
-    createRamp(new THREE.Vector3(-5, 1, 0), [-0.3, 0, 0]);
-    createRamp(new THREE.Vector3(0, 1, 5), [0, 0, 0.3]);
-  }
-
   createSkateboard() {
     this.skateboard = new THREE.Group();
 
-    // Create deck with concave and kicktails
+    // Create deck with proper dimensions (in meters)
     const deckWidth = 0.203; // 8 inches
     const deckLength = 0.787; // 31 inches
-    const deckThickness = 0.025; // about 1 inch
+    const deckThickness = 0.014; // About 0.55 inches (7-ply maple)
 
-    // Custom deck geometry with concave and kicktails
-    const deckGeometry = new THREE.BufferGeometry();
-    const vertices = [];
-    const indices = [];
-    const resolution = 20;
-
-    for (let i = 0; i <= resolution; i++) {
-      for (let j = 0; j <= resolution; j++) {
-        const x = (i / resolution - 0.5) * deckLength;
-        const z = (j / resolution - 0.5) * deckWidth;
-        
-        // Add concave curve
-        let y = Math.abs(z) * 0.1;
-        
-        // Add kicktails
-        if (Math.abs(x) > deckLength * 0.35) {
-          const kickTailStart = deckLength * 0.35;
-          const kickTailCurve = (Math.abs(x) - kickTailStart) / (deckLength * 0.15);
-          y += Math.pow(kickTailCurve, 2) * 0.1;
-        }
-        
-        vertices.push(x, y, z);
+    // Create deck geometry with proper concave and kicktails
+    const deckSegments = 32;
+    const deckPoints = [];
+    
+    // Create length profile (kicktails)
+    for (let i = 0; i <= deckSegments; i++) {
+      const x = (i / deckSegments - 0.5) * deckLength;
+      let y = 0;
+      
+      // Add kicktails with proper curve
+      if (Math.abs(x) > deckLength * 0.35) {
+        const kickTailStart = deckLength * 0.35;
+        const kickTailCurve = (Math.abs(x) - kickTailStart) / (deckLength * 0.15);
+        y = Math.pow(kickTailCurve, 2) * 0.05; // Realistic kicktail height
       }
+      
+      deckPoints.push(new THREE.Vector3(x, y, 0));
     }
 
-    // Create indices for triangles
-    for (let i = 0; i < resolution; i++) {
-      for (let j = 0; j < resolution; j++) {
-        const a = i * (resolution + 1) + j;
-        const b = a + 1;
-        const c = a + (resolution + 1);
-        const d = c + 1;
+    // Create shape with concave
+    const deckShape = new THREE.Shape();
+    const concaveDepth = 0.01; // Realistic concave depth
+    deckShape.moveTo(-deckWidth/2, 0);
+    deckShape.quadraticCurveTo(0, -concaveDepth, deckWidth/2, 0);
 
-        indices.push(a, b, c);
-        indices.push(b, d, c);
-      }
-    }
+    // Create geometry
+    const extrudeSettings = {
+      steps: 32,
+      depth: deckThickness,
+      bevelEnabled: true,
+      bevelThickness: 0.003,
+      bevelSize: 0.003,
+      bevelSegments: 8
+    };
 
-    deckGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    deckGeometry.setIndex(indices);
-    deckGeometry.computeVertexNormals();
-
+    const deckGeometry = new THREE.ExtrudeGeometry(deckShape, extrudeSettings);
+    
+    // Create deck material with wood grain texture
     const deckMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0x4d2926,
-      roughness: 0.7,
+      color: 0x8B4513,
+      roughness: 0.8,
       metalness: 0.1,
       clearcoat: 0.3,
       clearcoatRoughness: 0.2
@@ -187,29 +149,30 @@ class SkateGame {
 
     const deck = new THREE.Mesh(deckGeometry, deckMaterial);
     deck.castShadow = true;
-    this.skateboard.add(deck);
-
+    
     // Add grip tape
     const gripTapeGeometry = deckGeometry.clone();
     const gripTapeMaterial = new THREE.MeshStandardMaterial({
       color: 0x1a1a1a,
-      roughness: 0.9,
+      roughness: 1.0,
       metalness: 0.0
     });
     const gripTape = new THREE.Mesh(gripTapeGeometry, gripTapeMaterial);
-    gripTape.position.y = deckThickness;
+    gripTape.position.z = deckThickness;
+
+    this.skateboard.add(deck);
     this.skateboard.add(gripTape);
 
-    // Create detailed trucks
+    // Create trucks (keeping existing truck code)
     this.createTrucks();
 
-    // Create detailed wheels with bearings
+    // Create proper wheels with bearings
     this.createWheels();
 
-    this.skateboard.position.y = 1;
+    this.skateboard.position.y = 0.1;
     this.scene.add(this.skateboard);
 
-    // Physics setup
+    // Setup physics
     this.setupPhysics();
   }
 
@@ -255,14 +218,18 @@ class SkateGame {
 
   createWheels() {
     const wheelPositions = [
-      [0.7, -0.2, 0.3],  // Front right
-      [0.7, -0.2, -0.3], // Front left
-      [-0.7, -0.2, 0.3], // Back right
-      [-0.7, -0.2, -0.3] // Back left
+      [0.35, -0.06, 0.125],  // Front right
+      [0.35, -0.06, -0.125], // Front left
+      [-0.35, -0.06, 0.125], // Back right
+      [-0.35, -0.06, -0.125] // Back left
     ];
 
     this.wheels = [];
-    const wheelGeometry = new THREE.CylinderGeometry(0.025, 0.025, 0.025, 32);
+    // Standard skateboard wheel size (54mm = 0.054m)
+    const wheelRadius = 0.027;
+    const wheelWidth = 0.035;
+    
+    const wheelGeometry = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 32);
     const wheelMaterial = new THREE.MeshPhysicalMaterial({
       color: 0x333333,
       roughness: 0.4,
@@ -275,17 +242,18 @@ class SkateGame {
       
       // Main wheel
       const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
+      wheel.rotation.z = Math.PI / 2;
       
-      // Bearing
-      const bearingGeometry = new THREE.CylinderGeometry(0.008, 0.008, 0.027, 16);
+      // Add bearing
+      const bearingGeometry = new THREE.CylinderGeometry(0.004, 0.004, wheelWidth + 0.001, 16);
       const bearingMaterial = new THREE.MeshStandardMaterial({
         color: 0xCCCCCC,
         metalness: 0.9,
         roughness: 0.1
       });
       const bearing = new THREE.Mesh(bearingGeometry, bearingMaterial);
+      bearing.rotation.z = Math.PI / 2;
       
-      wheel.rotation.z = Math.PI / 2;
       wheelGroup.add(wheel);
       wheelGroup.add(bearing);
       wheelGroup.position.set(...position);
@@ -296,34 +264,30 @@ class SkateGame {
   }
 
   setupPhysics() {
-    // Create deck body with more accurate shape
-    const deckShape = new CANNON.Box(new CANNON.Vec3(0.787/2, 0.025/2, 0.203/2));
+    // Create deck body
+    const deckShape = new CANNON.Box(new CANNON.Vec3(0.393, 0.007, 0.1015));
     this.deckBody = new CANNON.Body({
-      mass: 1.5, // Typical skateboard deck weight
+      mass: 1.4, // Typical deck weight ~3 lbs
       shape: deckShape,
       material: this.groundMaterial
     });
     this.deckBody.position.copy(this.skateboard.position);
     this.world.addBody(this.deckBody);
 
-    // Create wheel bodies with proper physics properties
+    // Create wheel bodies
     this.wheelBodies = [];
     this.wheels.forEach((wheelMesh, index) => {
-      const wheelShape = new CANNON.Sphere(0.025);
+      const wheelShape = new CANNON.Sphere(0.027);
       const wheelBody = new CANNON.Body({
-        mass: 0.25, // Typical wheel weight
+        mass: 0.25,
         material: this.wheelMaterial,
         shape: wheelShape,
-        angularDamping: 0.2,
-        linearDamping: 0.2
+        angularDamping: 0.5,
+        linearDamping: 0.5
       });
 
-      const pos = wheelMesh.position;
-      wheelBody.position.set(
-        pos.x + this.skateboard.position.x,
-        pos.y + this.skateboard.position.y,
-        pos.z + this.skateboard.position.z
-      );
+      const pos = wheelMesh.position.clone().add(this.skateboard.position);
+      wheelBody.position.copy(pos);
 
       this.world.addBody(wheelBody);
       this.wheelBodies.push(wheelBody);
@@ -333,7 +297,7 @@ class SkateGame {
         this.deckBody,
         wheelBody,
         {
-          pivotA: new CANNON.Vec3(pos.x, pos.y, pos.z),
+          pivotA: new CANNON.Vec3(wheelMesh.position.x, wheelMesh.position.y, wheelMesh.position.z),
           pivotB: new CANNON.Vec3(0, 0, 0),
           axisA: new CANNON.Vec3(0, 0, 1),
           axisB: new CANNON.Vec3(0, 0, 1)
@@ -389,7 +353,6 @@ class SkateGame {
   }
 }
 
-// Initialize the game when the window loads
 window.addEventListener('load', () => {
   new SkateGame();
 });
