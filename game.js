@@ -1,31 +1,15 @@
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 
-class PhysicsGame {
+class SkateGame {
   constructor() {
-    // Wait for window load and Ammo initialization
-    if (document.readyState === 'complete') {
-      this.initializeAmmo();
-    } else {
-      window.addEventListener('load', () => this.initializeAmmo());
-    }
-  }
-
-  initializeAmmo() {
-    // Make sure Ammo is available
-    if (typeof Ammo === 'undefined') {
-      setTimeout(() => this.initializeAmmo(), 100);
-      return;
-    }
-
-    // Initialize Ammo.js
-    Ammo().then(() => {
-      this.init();
-      this.initPhysics();
-      this.createScene();
-      this.createSkateboard();
-      this.animate();
-    });
+    this.init();
+    this.initPhysics();
+    this.createScene();
+    this.createSkateboard();
+    this.createRamps();
+    this.animate();
   }
 
   init() {
@@ -46,26 +30,21 @@ class PhysicsGame {
     // Handle window resize
     window.addEventListener('resize', () => this.onWindowResize(), false);
 
-    // Store rigid bodies
-    this.rigidBodies = [];
-    this.tmpTrans = new Ammo.btTransform();
+    // Setup keyboard controls
+    this.keys = {};
+    window.addEventListener('keydown', (e) => this.keys[e.code] = true);
+    window.addEventListener('keyup', (e) => this.keys[e.code] = false);
   }
 
   initPhysics() {
-    // Physics configuration
-    const collisionConfiguration = new Ammo.btDefaultCollisionConfiguration();
-    const dispatcher = new Ammo.btCollisionDispatcher(collisionConfiguration);
-    const broadphase = new Ammo.btDbvtBroadphase();
-    const solver = new Ammo.btSequentialImpulseConstraintSolver();
-    
-    this.physicsWorld = new Ammo.btDiscreteDynamicsWorld(
-      dispatcher,
-      broadphase,
-      solver,
-      collisionConfiguration
-    );
-    
-    this.physicsWorld.setGravity(new Ammo.btVector3(0, -9.81, 0));
+    // Create physics world
+    this.world = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -9.82, 0)
+    });
+
+    // Configure physics world
+    this.world.broadphase = new CANNON.SAPBroadphase(this.world);
+    this.world.allowSleep = true;
   }
 
   createScene() {
@@ -81,41 +60,65 @@ class PhysicsGame {
     dirLight.castShadow = true;
     this.scene.add(dirLight);
 
-    // Create physics ground
+    // Add ground
     const groundGeometry = new THREE.PlaneGeometry(50, 50);
     const groundMaterial = new THREE.MeshStandardMaterial({ 
       color: 0x808080,
       roughness: 0.8,
       metalness: 0.2
     });
-    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.receiveShadow = true;
+    this.scene.add(this.ground);
 
-    // Create physics for ground
-    const groundShape = new Ammo.btStaticPlaneShape(new Ammo.btVector3(0, 1, 0), 0);
-    const groundTransform = new Ammo.btTransform();
-    groundTransform.setIdentity();
-    groundTransform.setOrigin(new Ammo.btVector3(0, 0, 0));
-    const groundMass = 0; // 0 mass makes it static
-    const groundLocalInertia = new Ammo.btVector3(0, 0, 0);
-    const groundMotionState = new Ammo.btDefaultMotionState(groundTransform);
-    const groundRbInfo = new Ammo.btRigidBodyConstructionInfo(
-      groundMass,
-      groundMotionState,
-      groundShape,
-      groundLocalInertia
-    );
-    const groundBody = new Ammo.btRigidBody(groundRbInfo);
-    this.physicsWorld.addRigidBody(groundBody);
+    // Add ground physics
+    const groundShape = new CANNON.Plane();
+    const groundBody = new CANNON.Body({
+      mass: 0,
+      shape: groundShape
+    });
+    groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    this.world.addBody(groundBody);
+  }
+
+  createRamps() {
+    // Create ramp geometries and physics
+    const createRamp = (position, rotation) => {
+      // Visual representation
+      const rampGeometry = new THREE.BoxGeometry(5, 0.1, 2);
+      const rampMaterial = new THREE.MeshStandardMaterial({ color: 0x808080 });
+      const ramp = new THREE.Mesh(rampGeometry, rampMaterial);
+      ramp.position.copy(position);
+      ramp.rotation.set(...rotation);
+      ramp.castShadow = true;
+      ramp.receiveShadow = true;
+      this.scene.add(ramp);
+
+      // Physics body
+      const rampShape = new CANNON.Box(new CANNON.Vec3(2.5, 0.05, 1));
+      const rampBody = new CANNON.Body({
+        mass: 0,
+        shape: rampShape
+      });
+      rampBody.position.copy(position);
+      const quaternion = new CANNON.Quaternion();
+      quaternion.setFromEuler(...rotation);
+      rampBody.quaternion.copy(quaternion);
+      this.world.addBody(rampBody);
+    };
+
+    // Create multiple ramps
+    createRamp(new THREE.Vector3(5, 1, 0), [0.3, 0, 0]);
+    createRamp(new THREE.Vector3(-5, 1, 0), [-0.3, 0, 0]);
+    createRamp(new THREE.Vector3(0, 1, 5), [0, 0, 0.3]);
   }
 
   createSkateboard() {
     // Create skateboard group
     this.skateboard = new THREE.Group();
 
-    // Create deck with physics
+    // Create deck
     const deckGeometry = new THREE.BoxGeometry(2, 0.1, 0.5);
     const deckMaterial = new THREE.MeshStandardMaterial({ 
       color: 0x4d2926,
@@ -126,26 +129,27 @@ class PhysicsGame {
     deck.castShadow = true;
     this.skateboard.add(deck);
 
-    // Physics for deck
-    const deckShape = new Ammo.btBoxShape(new Ammo.btVector3(1, 0.05, 0.25));
-    const deckTransform = new Ammo.btTransform();
-    deckTransform.setIdentity();
-    deckTransform.setOrigin(new Ammo.btVector3(0, 0.3, 0));
-    const deckMass = 2;
-    const deckLocalInertia = new Ammo.btVector3(0, 0, 0);
-    deckShape.calculateLocalInertia(deckMass, deckLocalInertia);
-    const deckMotionState = new Ammo.btDefaultMotionState(deckTransform);
-    const deckRbInfo = new Ammo.btRigidBodyConstructionInfo(
-      deckMass,
-      deckMotionState,
-      deckShape,
-      deckLocalInertia
-    );
-    const deckBody = new Ammo.btRigidBody(deckRbInfo);
-    this.physicsWorld.addRigidBody(deckBody);
-    this.rigidBodies.push({ mesh: deck, body: deckBody });
+    // Create trucks (2 of them)
+    const truckGeometry = new THREE.BoxGeometry(0.3, 0.15, 0.8);
+    const truckMaterial = new THREE.MeshStandardMaterial({ 
+      color: 0x888888,
+      roughness: 0.3,
+      metalness: 0.8
+    });
 
-    // Add wheels with physics
+    // Front truck
+    const frontTruck = new THREE.Mesh(truckGeometry, truckMaterial);
+    frontTruck.position.set(0.7, -0.125, 0);
+    frontTruck.castShadow = true;
+    this.skateboard.add(frontTruck);
+
+    // Back truck
+    const backTruck = new THREE.Mesh(truckGeometry, truckMaterial);
+    backTruck.position.set(-0.7, -0.125, 0);
+    backTruck.castShadow = true;
+    this.skateboard.add(backTruck);
+
+    // Create wheels (4 of them)
     const wheelGeometry = new THREE.CylinderGeometry(0.1, 0.1, 0.1, 32);
     const wheelMaterial = new THREE.MeshStandardMaterial({ 
       color: 0x222222,
@@ -153,11 +157,12 @@ class PhysicsGame {
       metalness: 0.5
     });
 
+    // Position for wheels
     const wheelPositions = [
-      [0.7, -0.2, 0.3],
-      [0.7, -0.2, -0.3],
-      [-0.7, -0.2, 0.3],
-      [-0.7, -0.2, -0.3]
+      [0.7, -0.2, 0.3],  // Front right
+      [0.7, -0.2, -0.3], // Front left
+      [-0.7, -0.2, 0.3], // Back right
+      [-0.7, -0.2, -0.3] // Back left
     ];
 
     wheelPositions.forEach(position => {
@@ -166,59 +171,44 @@ class PhysicsGame {
       wheel.rotation.z = Math.PI / 2;
       wheel.castShadow = true;
       this.skateboard.add(wheel);
-
-      // Physics for wheel
-      const wheelShape = new Ammo.btCylinderShape(new Ammo.btVector3(0.1, 0.05, 0.1));
-      const wheelTransform = new Ammo.btTransform();
-      wheelTransform.setIdentity();
-      wheelTransform.setOrigin(new Ammo.btVector3(...position));
-      const wheelMass = 0.5;
-      const wheelLocalInertia = new Ammo.btVector3(0, 0, 0);
-      wheelShape.calculateLocalInertia(wheelMass, wheelLocalInertia);
-      const wheelMotionState = new Ammo.btDefaultMotionState(wheelTransform);
-      const wheelRbInfo = new Ammo.btRigidBodyConstructionInfo(
-        wheelMass,
-        wheelMotionState,
-        wheelShape,
-        wheelLocalInertia
-      );
-      const wheelBody = new Ammo.btRigidBody(wheelRbInfo);
-      this.physicsWorld.addRigidBody(wheelBody);
-      this.rigidBodies.push({ mesh: wheel, body: wheelBody });
-
-      // Create constraint between deck and wheel
-      const pivotA = new Ammo.btVector3(position[0], -0.2, position[2]);
-      const pivotB = new Ammo.btVector3(0, 0, 0);
-      const constraint = new Ammo.btHingeConstraint(
-        deckBody,
-        wheelBody,
-        pivotA,
-        pivotB,
-        new Ammo.btVector3(0, 0, 1),
-        new Ammo.btVector3(1, 0, 0),
-        true
-      );
-      this.physicsWorld.addConstraint(constraint);
     });
 
+    // Add skateboard to scene
+    this.skateboard.position.y = 1;
     this.scene.add(this.skateboard);
+
+    // Add skateboard physics
+    const skateShape = new CANNON.Box(new CANNON.Vec3(1, 0.05, 0.25));
+    this.skateboardBody = new CANNON.Body({
+      mass: 5,
+      shape: skateShape
+    });
+    this.skateboardBody.position.copy(this.skateboard.position);
+    this.skateboardBody.angularDamping = 0.5;
+    this.world.addBody(this.skateboardBody);
   }
 
   updatePhysics() {
-    this.physicsWorld.stepSimulation(1 / 60, 10);
+    // Update physics world
+    this.world.step(1/60);
 
-    // Update rigid bodies
-    for (let i = 0; i < this.rigidBodies.length; i++) {
-      const objThree = this.rigidBodies[i].mesh;
-      const objAmmo = this.rigidBodies[i].body;
-      const ms = objAmmo.getMotionState();
-      if (ms) {
-        ms.getWorldTransform(this.tmpTrans);
-        const p = this.tmpTrans.getOrigin();
-        const q = this.tmpTrans.getRotation();
-        objThree.position.set(p.x(), p.y(), p.z());
-        objThree.quaternion.set(q.x(), q.y(), q.z(), q.w());
-      }
+    // Update skateboard position
+    this.skateboard.position.copy(this.skateboardBody.position);
+    this.skateboard.quaternion.copy(this.skateboardBody.quaternion);
+
+    // Handle keyboard input
+    const force = 50;
+    if (this.keys['ArrowUp']) {
+      this.skateboardBody.applyLocalForce(new CANNON.Vec3(-force, 0, 0), new CANNON.Vec3(0, 0, 0));
+    }
+    if (this.keys['ArrowDown']) {
+      this.skateboardBody.applyLocalForce(new CANNON.Vec3(force, 0, 0), new CANNON.Vec3(0, 0, 0));
+    }
+    if (this.keys['ArrowLeft']) {
+      this.skateboardBody.applyTorque(new CANNON.Vec3(0, force * 0.1, 0));
+    }
+    if (this.keys['ArrowRight']) {
+      this.skateboardBody.applyTorque(new CANNON.Vec3(0, -force * 0.1, 0));
     }
   }
 
@@ -236,5 +226,7 @@ class PhysicsGame {
   }
 }
 
-// Create instance
-new PhysicsGame();
+// Initialize the game when the window loads
+window.addEventListener('load', () => {
+  new SkateGame();
+});
