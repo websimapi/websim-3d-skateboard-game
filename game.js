@@ -3,6 +3,21 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 
 class PhysicsGame {
   constructor() {
+    // Wait for window load and Ammo initialization
+    if (document.readyState === 'complete') {
+      this.initializeAmmo();
+    } else {
+      window.addEventListener('load', () => this.initializeAmmo());
+    }
+  }
+
+  initializeAmmo() {
+    // Make sure Ammo is available
+    if (typeof Ammo === 'undefined') {
+      setTimeout(() => this.initializeAmmo(), 100);
+      return;
+    }
+
     // Initialize Ammo.js
     Ammo().then(() => {
       this.init();
@@ -221,7 +236,5 @@ class PhysicsGame {
   }
 }
 
-// Initialize the game when the window loads
-window.addEventListener('load', () => {
-  new PhysicsGame();
-});
+// Create instance
+new PhysicsGame();
