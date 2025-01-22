@@ -79,7 +79,6 @@ class SkateGame {
       bevelSegments: 3
     };
 
-    // Create deck geometry with concave
     const deckGeometry = new THREE.ExtrudeGeometry(deckShape, extrudeSettings);
     const woodTexture = new THREE.TextureLoader().load('https://threejs.org/examples/textures/hardwood2_diffuse.jpg');
     woodTexture.wrapS = woodTexture.wrapT = THREE.RepeatWrapping;
@@ -94,6 +93,7 @@ class SkateGame {
     const deck = new THREE.Mesh(deckGeometry, deckMaterial);
     deck.castShadow = true;
     deck.receiveShadow = true;
+    deck.rotation.z = Math.PI; // Flip the deck right-side up
 
     // Add grip tape
     const gripTapeGeometry = new THREE.PlaneGeometry(length, width);
@@ -182,11 +182,11 @@ class SkateGame {
 
       wheelGroup.add(wheel, core);
       wheelGroup.position.set(...position);
-      wheelGroup.rotation.z = Math.PI / 2;
+      wheelGroup.rotation.x = Math.PI / 2; // Fix wheel orientation
       return wheelGroup;
     };
 
-    // Add wheels
+    // Add wheels with corrected positions
     const wheelPositions = [
       [0.7, -0.2, 0.3],  // Front right
       [0.7, -0.2, -0.3], // Front left
@@ -201,6 +201,10 @@ class SkateGame {
 
     this.skateboard.add(deck, gripTape);
     this.skateboard.position.y = 0.3;
+    
+    // Rotate the entire skateboard to face forward
+    this.skateboard.rotation.y = Math.PI / 2;
+    
     this.scene.add(this.skateboard);
 
     // Add deck graphics (logo)
