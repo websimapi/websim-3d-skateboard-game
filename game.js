@@ -37,14 +37,26 @@ class SkateGame {
   }
 
   initPhysics() {
-    // Create physics world
     this.world = new CANNON.World({
       gravity: new CANNON.Vec3(0, -9.82, 0)
     });
 
-    // Configure physics world
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     this.world.allowSleep = true;
+    
+    // Add contact material properties
+    const wheelMaterial = new CANNON.Material('wheel');
+    const groundMaterial = new CANNON.Material('ground');
+    
+    const wheelGroundContact = new CANNON.ContactMaterial(wheelMaterial, groundMaterial, {
+      friction: 0.5,
+      restitution: 0.3,
+      contactEquationStiffness: 1000
+    });
+    
+    this.world.addContactMaterial(wheelGroundContact);
+    this.wheelMaterial = wheelMaterial;
+    this.groundMaterial = groundMaterial;
   }
 
   createScene() {
@@ -72,18 +84,18 @@ class SkateGame {
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
 
-    // Add ground physics
+    // Update ground physics with material
     const groundShape = new CANNON.Plane();
     const groundBody = new CANNON.Body({
       mass: 0,
-      shape: groundShape
+      shape: groundShape,
+      material: this.groundMaterial
     });
     groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(groundBody);
   }
 
   createRamps() {
-    // Create ramp geometries and physics
     const createRamp = (position, rotation) => {
       // Visual representation
       const rampGeometry = new THREE.BoxGeometry(5, 0.1, 2);
@@ -95,11 +107,12 @@ class SkateGame {
       ramp.receiveShadow = true;
       this.scene.add(ramp);
 
-      // Physics body
+      // Physics body with material
       const rampShape = new CANNON.Box(new CANNON.Vec3(2.5, 0.05, 1));
       const rampBody = new CANNON.Body({
         mass: 0,
-        shape: rampShape
+        shape: rampShape,
+        material: this.groundMaterial
       });
       rampBody.position.copy(position);
       const quaternion = new CANNON.Quaternion();
@@ -115,7 +128,7 @@ class SkateGame {
   }
 
   createSkateboard() {
-    // Create skateboard group
+    // Visual components
     this.skateboard = new THREE.Group();
 
     // Create deck
@@ -129,7 +142,7 @@ class SkateGame {
     deck.castShadow = true;
     this.skateboard.add(deck);
 
-    // Create trucks (2 of them)
+    // Create trucks visual
     const truckGeometry = new THREE.BoxGeometry(0.3, 0.15, 0.8);
     const truckMaterial = new THREE.MeshStandardMaterial({ 
       color: 0x888888,
@@ -137,19 +150,17 @@ class SkateGame {
       metalness: 0.8
     });
 
-    // Front truck
     const frontTruck = new THREE.Mesh(truckGeometry, truckMaterial);
     frontTruck.position.set(0.7, -0.125, 0);
     frontTruck.castShadow = true;
     this.skateboard.add(frontTruck);
 
-    // Back truck
     const backTruck = new THREE.Mesh(truckGeometry, truckMaterial);
     backTruck.position.set(-0.7, -0.125, 0);
     backTruck.castShadow = true;
     this.skateboard.add(backTruck);
 
-    // Create wheels (4 of them)
+    // Create wheels visual
     const wheelGeometry = new THREE.CylinderGeometry(0.1, 0.1, 0.1, 32);
     const wheelMaterial = new THREE.MeshStandardMaterial({ 
       color: 0x222222,
@@ -157,7 +168,7 @@ class SkateGame {
       metalness: 0.5
     });
 
-    // Position for wheels
+    this.wheels = [];
     const wheelPositions = [
       [0.7, -0.2, 0.3],  // Front right
       [0.7, -0.2, -0.3], // Front left
@@ -171,44 +182,87 @@ class SkateGame {
       wheel.rotation.z = Math.PI / 2;
       wheel.castShadow = true;
       this.skateboard.add(wheel);
+      this.wheels.push(wheel);
     });
 
-    // Add skateboard to scene
     this.skateboard.position.y = 1;
     this.scene.add(this.skateboard);
 
-    // Add skateboard physics
-    const skateShape = new CANNON.Box(new CANNON.Vec3(1, 0.05, 0.25));
-    this.skateboardBody = new CANNON.Body({
-      mass: 5,
-      shape: skateShape
+    // Physics bodies
+    // Deck body
+    const deckShape = new CANNON.Box(new CANNON.Vec3(1, 0.05, 0.25));
+    this.deckBody = new CANNON.Body({
+      mass: 3,
+      shape: deckShape,
+      material: this.groundMaterial
     });
-    this.skateboardBody.position.copy(this.skateboard.position);
-    this.skateboardBody.angularDamping = 0.5;
-    this.world.addBody(this.skateboardBody);
+    this.deckBody.position.copy(this.skateboard.position);
+    this.deckBody.angularDamping = 0.5;
+    this.world.addBody(this.deckBody);
+
+    // Wheel bodies
+    this.wheelBodies = [];
+    wheelPositions.forEach(position => {
+      const wheelShape = new CANNON.Sphere(0.1);
+      const wheelBody = new CANNON.Body({
+        mass: 0.5,
+        material: this.wheelMaterial,
+        shape: wheelShape,
+        angularDamping: 0.4,
+        linearDamping: 0.4
+      });
+      wheelBody.position.set(
+        position[0] + this.skateboard.position.x,
+        position[1] + this.skateboard.position.y,
+        position[2] + this.skateboard.position.z
+      );
+      this.world.addBody(wheelBody);
+      this.wheelBodies.push(wheelBody);
+
+      // Create constraint between deck and wheel
+      const constraint = new CANNON.HingeConstraint(
+        this.deckBody,
+        wheelBody,
+        {
+          pivotA: new CANNON.Vec3(position[0], position[1], position[2]),
+          pivotB: new CANNON.Vec3(0, 0, 0),
+          axisA: new CANNON.Vec3(0, 0, 1),
+          axisB: new CANNON.Vec3(0, 0, 1)
+        }
+      );
+      this.world.addConstraint(constraint);
+    });
   }
 
   updatePhysics() {
-    // Update physics world
     this.world.step(1/60);
 
-    // Update skateboard position
-    this.skateboard.position.copy(this.skateboardBody.position);
-    this.skateboard.quaternion.copy(this.skateboardBody.quaternion);
+    // Update deck position
+    this.skateboard.position.copy(this.deckBody.position);
+    this.skateboard.quaternion.copy(this.deckBody.quaternion);
+
+    // Update wheel positions
+    this.wheels.forEach((wheel, i) => {
+      wheel.position.copy(this.wheelBodies[i].position);
+      wheel.quaternion.copy(this.wheelBodies[i].quaternion);
+    });
 
     // Handle keyboard input
-    const force = 50;
+    const force = 100;
     if (this.keys['ArrowUp']) {
-      this.skateboardBody.applyLocalForce(new CANNON.Vec3(-force, 0, 0), new CANNON.Vec3(0, 0, 0));
+      this.deckBody.applyLocalForce(new CANNON.Vec3(-force, 0, 0), new CANNON.Vec3(0, 0, 0));
     }
     if (this.keys['ArrowDown']) {
-      this.skateboardBody.applyLocalForce(new CANNON.Vec3(force, 0, 0), new CANNON.Vec3(0, 0, 0));
+      this.deckBody.applyLocalForce(new CANNON.Vec3(force, 0, 0), new CANNON.Vec3(0, 0, 0));
     }
     if (this.keys['ArrowLeft']) {
-      this.skateboardBody.applyTorque(new CANNON.Vec3(0, force * 0.1, 0));
+      this.deckBody.applyTorque(new CANNON.Vec3(0, force * 0.1, 0));
     }
     if (this.keys['ArrowRight']) {
-      this.skateboardBody.applyTorque(new CANNON.Vec3(0, -force * 0.1, 0));
+      this.deckBody.applyTorque(new CANNON.Vec3(0, -force * 0.1, 0));
+    }
+    if (this.keys['Space']) {
+      this.deckBody.applyImpulse(new CANNON.Vec3(0, force * 0.5, 0), new CANNON.Vec3(0, 0, 0));
     }
   }
 
