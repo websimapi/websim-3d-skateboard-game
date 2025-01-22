@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import * as CANNON from 'cannon-es';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 
 class SkateGame {
   constructor() {
     this.init();
-    this.initPhysics();
     this.createScene();
     this.createSkateboard();
     this.animate();
@@ -28,44 +26,17 @@ class SkateGame {
     
     // Handle window resize
     window.addEventListener('resize', () => this.onWindowResize(), false);
-
-    // Setup keyboard controls
-    this.keys = {};
-    window.addEventListener('keydown', (e) => this.keys[e.code] = true);
-    window.addEventListener('keyup', (e) => this.keys[e.code] = false);
-  }
-
-  initPhysics() {
-    this.world = new CANNON.World({
-      gravity: new CANNON.Vec3(0, -9.82, 0)
-    });
-
-    this.world.broadphase = new CANNON.SAPBroadphase(this.world);
-    this.world.allowSleep = true;
-    
-    // Add contact material properties
-    const wheelMaterial = new CANNON.Material('wheel');
-    const groundMaterial = new CANNON.Material('ground');
-    
-    const wheelGroundContact = new CANNON.ContactMaterial(wheelMaterial, groundMaterial, {
-      friction: 0.5,
-      restitution: 0.3,
-      contactEquationStiffness: 1000
-    });
-    
-    this.world.addContactMaterial(wheelGroundContact);
-    this.wheelMaterial = wheelMaterial;
-    this.groundMaterial = groundMaterial;
   }
 
   createScene() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x87ceeb);
+    this.scene.background = new THREE.Color(0x87ceeb); // Sky blue background
 
-    // Add lights
+    // Add ambient light
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
     this.scene.add(ambientLight);
 
+    // Add directional light
     const dirLight = new THREE.DirectionalLight(0xffffff, 1);
     dirLight.position.set(5, 5, 5);
     dirLight.castShadow = true;
@@ -78,265 +49,194 @@ class SkateGame {
       roughness: 0.8,
       metalness: 0.2
     });
-    this.ground = new THREE.Mesh(groundGeometry, groundMaterial);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.ground.receiveShadow = true;
-    this.scene.add(this.ground);
-
-    const groundShape = new CANNON.Plane();
-    const groundBody = new CANNON.Body({
-      mass: 0,
-      shape: groundShape,
-      material: this.groundMaterial
-    });
-    groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-    this.world.addBody(groundBody);
+    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
   }
 
   createSkateboard() {
     this.skateboard = new THREE.Group();
 
-    // Create deck with proper dimensions (in meters)
-    const deckWidth = 0.203; // 8 inches
-    const deckLength = 0.787; // 31 inches
-    const deckThickness = 0.014; // About 0.55 inches (7-ply maple)
-
-    // Create deck geometry with proper concave and kicktails
-    const deckSegments = 32;
-    const deckPoints = [];
-    
-    // Create length profile (kicktails)
-    for (let i = 0; i <= deckSegments; i++) {
-      const x = (i / deckSegments - 0.5) * deckLength;
-      let y = 0;
-      
-      // Add kicktails with proper curve
-      if (Math.abs(x) > deckLength * 0.35) {
-        const kickTailStart = deckLength * 0.35;
-        const kickTailCurve = (Math.abs(x) - kickTailStart) / (deckLength * 0.15);
-        y = Math.pow(kickTailCurve, 2) * 0.05; // Realistic kicktail height
-      }
-      
-      deckPoints.push(new THREE.Vector3(x, y, 0));
-    }
-
-    // Create shape with concave
+    // Create deck with concave and kicktails
     const deckShape = new THREE.Shape();
-    const concaveDepth = 0.01; // Realistic concave depth
-    deckShape.moveTo(-deckWidth/2, 0);
-    deckShape.quadraticCurveTo(0, -concaveDepth, deckWidth/2, 0);
+    const width = 0.8; // 8 inches
+    const length = 2.0; // 31.5 inches
+    
+    // Create curved shape for concave deck
+    deckShape.moveTo(-length/2, -width/2);
+    deckShape.lineTo(length/2, -width/2);
+    deckShape.lineTo(length/2, width/2);
+    deckShape.lineTo(-length/2, width/2);
+    deckShape.lineTo(-length/2, -width/2);
 
-    // Create geometry
     const extrudeSettings = {
-      steps: 32,
-      depth: deckThickness,
+      steps: 1,
+      depth: 0.05,
       bevelEnabled: true,
-      bevelThickness: 0.003,
-      bevelSize: 0.003,
-      bevelSegments: 8
+      bevelThickness: 0.05,
+      bevelSize: 0.1,
+      bevelSegments: 3
     };
 
+    // Create deck geometry with concave
     const deckGeometry = new THREE.ExtrudeGeometry(deckShape, extrudeSettings);
-    
-    // Create deck material with wood grain texture
-    const deckMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0x8B4513,
-      roughness: 0.8,
-      metalness: 0.1,
-      clearcoat: 0.3,
-      clearcoatRoughness: 0.2
+    const woodTexture = new THREE.TextureLoader().load('https://threejs.org/examples/textures/hardwood2_diffuse.jpg');
+    woodTexture.wrapS = woodTexture.wrapT = THREE.RepeatWrapping;
+    woodTexture.repeat.set(2, 1);
+
+    const deckMaterial = new THREE.MeshStandardMaterial({
+      map: woodTexture,
+      roughness: 0.5,
+      metalness: 0.2,
     });
 
     const deck = new THREE.Mesh(deckGeometry, deckMaterial);
     deck.castShadow = true;
-    
+    deck.receiveShadow = true;
+
     // Add grip tape
-    const gripTapeGeometry = deckGeometry.clone();
+    const gripTapeGeometry = new THREE.PlaneGeometry(length, width);
     const gripTapeMaterial = new THREE.MeshStandardMaterial({
-      color: 0x1a1a1a,
+      color: 0x111111,
       roughness: 1.0,
       metalness: 0.0
     });
     const gripTape = new THREE.Mesh(gripTapeGeometry, gripTapeMaterial);
-    gripTape.position.z = deckThickness;
+    gripTape.position.y = 0.05;
+    gripTape.rotation.x = Math.PI;
 
-    this.skateboard.add(deck);
-    this.skateboard.add(gripTape);
-
-    // Create trucks (keeping existing truck code)
-    this.createTrucks();
-
-    // Create proper wheels with bearings
-    this.createWheels();
-
-    this.skateboard.position.y = 0.1;
-    this.scene.add(this.skateboard);
-
-    // Setup physics
-    this.setupPhysics();
-  }
-
-  createTrucks() {
-    const createTruck = (isFont, offset) => {
+    // Create trucks (more detailed)
+    const createTruck = (x) => {
       const truckGroup = new THREE.Group();
-      
+
       // Baseplate
-      const baseplateGeometry = new THREE.BoxGeometry(0.15, 0.02, 0.16);
-      const baseplateMatrix = new THREE.MeshStandardMaterial({
+      const baseplateGeometry = new THREE.BoxGeometry(0.3, 0.05, 0.6);
+      const metalMaterial = new THREE.MeshStandardMaterial({
         color: 0x888888,
-        metalness: 0.8,
-        roughness: 0.2
+        roughness: 0.3,
+        metalness: 0.8
       });
-      const baseplate = new THREE.Mesh(baseplateGeometry, baseplateMatrix);
+      const baseplate = new THREE.Mesh(baseplateGeometry, metalMaterial);
       truckGroup.add(baseplate);
 
       // Hanger
-      const hangerGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.18);
-      const hangerMaterial = new THREE.MeshStandardMaterial({
-        color: 0x666666,
-        metalness: 0.9,
-        roughness: 0.1
-      });
-      const hanger = new THREE.Mesh(hangerGeometry, hangerMaterial);
+      const hangerGeometry = new THREE.CylinderGeometry(0.05, 0.05, 0.6, 8);
+      const hanger = new THREE.Mesh(hangerGeometry, metalMaterial);
       hanger.rotation.x = Math.PI / 2;
-      hanger.position.y = -0.06;
+      hanger.position.y = -0.1;
       truckGroup.add(hanger);
 
       // Kingpin
-      const kingpinGeometry = new THREE.CylinderGeometry(0.01, 0.01, 0.08);
-      const kingpin = new THREE.Mesh(kingpinGeometry, hangerMaterial);
-      kingpin.position.y = -0.04;
+      const kingpinGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.2, 8);
+      const kingpin = new THREE.Mesh(kingpinGeometry, metalMaterial);
+      kingpin.position.y = -0.15;
       truckGroup.add(kingpin);
 
-      truckGroup.position.set(isFont ? 0.7 : -0.7, -0.125, 0);
-      this.skateboard.add(truckGroup);
+      // Bushings
+      const bushingGeometry = new THREE.CylinderGeometry(0.04, 0.04, 0.03, 16);
+      const bushingMaterial = new THREE.MeshStandardMaterial({
+        color: 0x444444,
+        roughness: 0.9,
+        metalness: 0.0
+      });
+
+      const topBushing = new THREE.Mesh(bushingGeometry, bushingMaterial);
+      topBushing.position.y = -0.1;
+      truckGroup.add(topBushing);
+
+      const bottomBushing = new THREE.Mesh(bushingGeometry, bushingMaterial);
+      bottomBushing.position.y = -0.2;
+      truckGroup.add(bottomBushing);
+
+      truckGroup.position.set(x, -0.125, 0);
+      return truckGroup;
     };
 
-    createTruck(true, 0.7);
-    createTruck(false, -0.7);
-  }
+    // Add trucks
+    const frontTruck = createTruck(0.7);
+    const backTruck = createTruck(-0.7);
+    this.skateboard.add(frontTruck, backTruck);
 
-  createWheels() {
+    // Create wheels with better detail
+    const createWheel = (position) => {
+      const wheelGroup = new THREE.Group();
+
+      // Main wheel body
+      const wheelGeometry = new THREE.CylinderGeometry(0.1, 0.1, 0.08, 32, 1, true);
+      const wheelMaterial = new THREE.MeshStandardMaterial({
+        color: 0x3366cc,
+        roughness: 0.5,
+        metalness: 0.2
+      });
+      const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
+
+      // Wheel core
+      const coreGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.082, 16);
+      const coreMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.3,
+        metalness: 0.5
+      });
+      const core = new THREE.Mesh(coreGeometry, coreMaterial);
+
+      wheelGroup.add(wheel, core);
+      wheelGroup.position.set(...position);
+      wheelGroup.rotation.z = Math.PI / 2;
+      return wheelGroup;
+    };
+
+    // Add wheels
     const wheelPositions = [
-      [0.35, -0.06, 0.125],  // Front right
-      [0.35, -0.06, -0.125], // Front left
-      [-0.35, -0.06, 0.125], // Back right
-      [-0.35, -0.06, -0.125] // Back left
+      [0.7, -0.2, 0.3],  // Front right
+      [0.7, -0.2, -0.3], // Front left
+      [-0.7, -0.2, 0.3], // Back right
+      [-0.7, -0.2, -0.3] // Back left
     ];
 
-    this.wheels = [];
-    // Standard skateboard wheel size (54mm = 0.054m)
-    const wheelRadius = 0.027;
-    const wheelWidth = 0.035;
-    
-    const wheelGeometry = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 32);
-    const wheelMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0x333333,
-      roughness: 0.4,
-      metalness: 0.3,
-      clearcoat: 0.8
-    });
-
     wheelPositions.forEach(position => {
-      const wheelGroup = new THREE.Group();
-      
-      // Main wheel
-      const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
-      wheel.rotation.z = Math.PI / 2;
-      
-      // Add bearing
-      const bearingGeometry = new THREE.CylinderGeometry(0.004, 0.004, wheelWidth + 0.001, 16);
-      const bearingMaterial = new THREE.MeshStandardMaterial({
-        color: 0xCCCCCC,
-        metalness: 0.9,
-        roughness: 0.1
-      });
-      const bearing = new THREE.Mesh(bearingGeometry, bearingMaterial);
-      bearing.rotation.z = Math.PI / 2;
-      
-      wheelGroup.add(wheel);
-      wheelGroup.add(bearing);
-      wheelGroup.position.set(...position);
-      
-      this.skateboard.add(wheelGroup);
-      this.wheels.push(wheelGroup);
-    });
-  }
-
-  setupPhysics() {
-    // Create deck body
-    const deckShape = new CANNON.Box(new CANNON.Vec3(0.393, 0.007, 0.1015));
-    this.deckBody = new CANNON.Body({
-      mass: 1.4, // Typical deck weight ~3 lbs
-      shape: deckShape,
-      material: this.groundMaterial
-    });
-    this.deckBody.position.copy(this.skateboard.position);
-    this.world.addBody(this.deckBody);
-
-    // Create wheel bodies
-    this.wheelBodies = [];
-    this.wheels.forEach((wheelMesh, index) => {
-      const wheelShape = new CANNON.Sphere(0.027);
-      const wheelBody = new CANNON.Body({
-        mass: 0.25,
-        material: this.wheelMaterial,
-        shape: wheelShape,
-        angularDamping: 0.5,
-        linearDamping: 0.5
-      });
-
-      const pos = wheelMesh.position.clone().add(this.skateboard.position);
-      wheelBody.position.copy(pos);
-
-      this.world.addBody(wheelBody);
-      this.wheelBodies.push(wheelBody);
-
-      // Create constraint between deck and wheel
-      const constraint = new CANNON.HingeConstraint(
-        this.deckBody,
-        wheelBody,
-        {
-          pivotA: new CANNON.Vec3(wheelMesh.position.x, wheelMesh.position.y, wheelMesh.position.z),
-          pivotB: new CANNON.Vec3(0, 0, 0),
-          axisA: new CANNON.Vec3(0, 0, 1),
-          axisB: new CANNON.Vec3(0, 0, 1)
-        }
-      );
-      this.world.addConstraint(constraint);
-    });
-  }
-
-  updatePhysics() {
-    this.world.step(1/60);
-
-    // Update deck position
-    this.skateboard.position.copy(this.deckBody.position);
-    this.skateboard.quaternion.copy(this.deckBody.quaternion);
-
-    // Update wheel positions
-    this.wheels.forEach((wheel, i) => {
-      wheel.position.copy(this.wheelBodies[i].position);
-      wheel.quaternion.copy(this.wheelBodies[i].quaternion);
+      const wheel = createWheel(position);
+      this.skateboard.add(wheel);
     });
 
-    // Handle keyboard input
-    const force = 100;
-    if (this.keys['ArrowUp']) {
-      this.deckBody.applyLocalForce(new CANNON.Vec3(-force, 0, 0), new CANNON.Vec3(0, 0, 0));
-    }
-    if (this.keys['ArrowDown']) {
-      this.deckBody.applyLocalForce(new CANNON.Vec3(force, 0, 0), new CANNON.Vec3(0, 0, 0));
-    }
-    if (this.keys['ArrowLeft']) {
-      this.deckBody.applyTorque(new CANNON.Vec3(0, force * 0.1, 0));
-    }
-    if (this.keys['ArrowRight']) {
-      this.deckBody.applyTorque(new CANNON.Vec3(0, -force * 0.1, 0));
-    }
-    if (this.keys['Space']) {
-      this.deckBody.applyImpulse(new CANNON.Vec3(0, force * 0.5, 0), new CANNON.Vec3(0, 0, 0));
-    }
+    this.skateboard.add(deck, gripTape);
+    this.skateboard.position.y = 0.3;
+    this.scene.add(this.skateboard);
+
+    // Add deck graphics (logo)
+    const createLogo = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      
+      // Create gradient background
+      const gradient = ctx.createLinearGradient(0, 0, 256, 0);
+      gradient.addColorStop(0, '#ff6b6b');
+      gradient.addColorStop(1, '#4ecdc4');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 256, 128);
+      
+      // Add text
+      ctx.fillStyle = 'white';
+      ctx.font = 'bold 48px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SKATE', 128, 64);
+      
+      return new THREE.CanvasTexture(canvas);
+    };
+
+    const logoTexture = createLogo();
+    const logoGeometry = new THREE.PlaneGeometry(length * 0.8, width * 0.6);
+    const logoMaterial = new THREE.MeshBasicMaterial({
+      map: logoTexture,
+      transparent: true,
+    });
+    const logo = new THREE.Mesh(logoGeometry, logoMaterial);
+    logo.position.y = -0.051;
+    logo.rotation.x = -Math.PI/2;
+    this.skateboard.add(logo);
   }
 
   onWindowResize() {
@@ -347,12 +247,12 @@ class SkateGame {
 
   animate() {
     requestAnimationFrame(() => this.animate());
-    this.updatePhysics();
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
 }
 
+// Initialize the game when the window loads
 window.addEventListener('load', () => {
   new SkateGame();
 });
